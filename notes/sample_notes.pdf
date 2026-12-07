@@ -1,0 +1,83 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R 6 0 R 8 0 R] /Count 3 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
+endobj
+5 0 obj
+<< /Length 449 >>
+stream
+BT
+/F1 12 Tf
+50 740 Td
+18 TL
+(Data Structures Study Notes - Page 1: Stacks) Tj
+T* (A stack is a linear data structure that stores elements sequentially.) Tj
+T* (A stack follows the LIFO principle \\(Last In, First Out\\).) Tj
+T* (Push adds an item to the top of the stack, and pop removes the top item.) Tj
+T* (Peek returns the top element without removing it from the stack.) Tj
+T* (Function call frames and undo history commonly use stacks.) Tj
+ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<< /Length 369 >>
+stream
+BT
+/F1 12 Tf
+50 740 Td
+18 TL
+(Data Structures Study Notes - Page 2: Queues) Tj
+T* (A queue is a linear data structure that follows the FIFO principle.) Tj
+T* (FIFO stands for First In, First Out, like a waiting line.) Tj
+T* (Enqueue adds an element to the rear, and dequeue removes from the front.) Tj
+T* (Task scheduling and breadth-first search rely on queues.) Tj
+ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 9 0 R >>
+endobj
+9 0 obj
+<< /Length 489 >>
+stream
+BT
+/F1 12 Tf
+50 740 Td
+18 TL
+(Data Structures Study Notes - Page 3: Linked Lists) Tj
+T* (A linked list is a linear structure in which nodes point to one another.) Tj
+T* (Each node contains data and a reference pointer to the next node.) Tj
+T* (Singly linked lists traverse forward, while doubly linked lists traverse both ways.) Tj
+T* (Unlike arrays, linked lists do not require contiguous memory allocation.) Tj
+T* (Insertion and deletion at the head run in constant O\\(1\\) time.) Tj
+ET
+endstream
+endobj
+xref
+0 10
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000127 00000 n 
+0000000197 00000 n 
+0000000323 00000 n 
+0000000823 00000 n 
+0000000949 00000 n 
+0000001369 00000 n 
+0000001495 00000 n 
+trailer
+<< /Size 10 /Root 1 0 R >>
+startxref
+2035
+%%EOF

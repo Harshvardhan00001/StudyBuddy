@@ -1,0 +1,21 @@
+# Core UI
+streamlit==1.68.0
+
+# RAG & LangChain
+langchain==1.5.2
+langchain-core==1.9.2
+langchain-text-splitters==1.2.0
+langchain-google-genai==4.5.4
+langchain-chroma==1.2.0
+
+# Vector Database & PDF Processing
+chromadb==1.5.9
+pypdf==7.3.0
+
+# Google GenAI SDK & Environment Configuration
+google-genai==3.7.0
+python-dotenv==1.2.4
+
+# Development & Testing Tools
+pytest==9.2.0
+ruff==0.17.6
