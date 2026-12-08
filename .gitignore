@@ -3,6 +3,7 @@
 !.env.example
 
 chroma_db/
+uploads/
 
 __pycache__/
 *.pyc

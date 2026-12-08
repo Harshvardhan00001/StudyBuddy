@@ -9,6 +9,7 @@ import streamlit as st
 from config.settings import (
     MAX_CHAT_HISTORY,
     MAX_UPLOAD_FILES,
+    UPLOADS_DIR,
     is_api_key_configured,
 )
 from services.chat_service import ChatServiceError, answer_question
@@ -31,10 +32,16 @@ from services.summary_service import SummaryServiceError, summarize_pdf
 from services.vector_store import (
     VectorStoreError,
     add_processed_pdf,
+    delete_all_pdfs,
+    delete_pdf,
     get_indexed_documents,
     get_vector_store,
 )
-from utils.file_utils import validate_upload_batch
+from utils.file_utils import (
+    resolve_upload_path,
+    save_uploaded_pdf,
+    validate_upload_batch,
+)
 
 _ASSETS_DIR = Path(__file__).parent / "assets"
 _LOGO_PATH = _ASSETS_DIR / "logo.jpg"
@@ -580,8 +587,7 @@ def _badge_html(text: str, variant: str = "violet") -> str:
     bg, fg = _BADGE_STYLES.get(variant, _BADGE_STYLES["slate"])
     safe_text = html.escape(text)
     return (
-        f"<span class='sb-badge' style='background:{bg};color:{fg};'>"
-        f"{safe_text}</span>"
+        f"<span class='sb-badge' style='background:{bg};color:{fg};'>{safe_text}</span>"
     )
 
 
@@ -658,6 +664,9 @@ def _init_session_state() -> None:
         "summary_bullets": [],
         "summary_source": "",
         "upload_notices": [],
+        "notes_uploader_key": 0,
+        "deleting_pdf": None,
+        "delete_notice": None,
         "pyq_upload_notice": None,
         "pyq_last_upload": None,
         "pyq_topic_analysis": None,
@@ -769,12 +778,39 @@ def _handle_pdf_upload(uploaded_files: list[Any], vector_store: Any) -> None:
                 processed = process_pdf(uploaded_file.name, file_bytes)
                 result = add_processed_pdf(vector_store, processed)
                 if result["status"] == "duplicate":
+                    upload_path = resolve_upload_path(
+                        processed.filename, uploads_dir=UPLOADS_DIR
+                    )
+                    if not upload_path.exists():
+                        save_uploaded_pdf(
+                            processed.filename, file_bytes, uploads_dir=UPLOADS_DIR
+                        )
                     msg = (
                         f"{processed.filename} ({processed.page_count} pages) "
                         "is already indexed — reused existing notes."
                     )
                     notices.append(("info", msg))
                 else:
+                    try:
+                        save_uploaded_pdf(
+                            processed.filename, file_bytes, uploads_dir=UPLOADS_DIR
+                        )
+                    except OSError:
+                        try:
+                            delete_pdf(
+                                vector_store,
+                                processed.filename,
+                                uploads_dir=UPLOADS_DIR,
+                            )
+                        except (ValueError, VectorStoreError):
+                            pass
+                        notices.append(
+                            (
+                                "error",
+                                f"Could not save '{processed.filename}' to disk.",
+                            )
+                        )
+                        continue
                     indexed_any = True
                     msg = (
                         f"Indexed {processed.filename} "
@@ -786,6 +822,7 @@ def _handle_pdf_upload(uploaded_files: list[Any], vector_store: Any) -> None:
 
     if indexed_any:
         _cached_indexed_documents.clear()
+        st.session_state.notes_uploader_key += 1
 
     st.session_state.upload_notices = notices
 
@@ -855,7 +892,9 @@ def _render_dashboard_page(
     all_pyq_questions: list[dict[str, Any]],
 ) -> None:
     """Render the Study Buddy Dashboard matching the uploaded pastel design."""
-    hero_col, art_col, cta_col = st.columns([2.9, 1.15, 1.15], vertical_alignment="center")
+    hero_col, art_col, cta_col = st.columns(
+        [2.9, 1.15, 1.15], vertical_alignment="center"
+    )
     with hero_col:
         st.markdown(
             "<div class='sb-hero-wrap'><div>"
@@ -933,7 +972,9 @@ def _render_dashboard_page(
                 unsafe_allow_html=True,
             )
         with view_col:
-            if st.button("View All \u2192", key="dash_view_all", use_container_width=True):
+            if st.button(
+                "View All \u2192", key="dash_view_all", use_container_width=True
+            ):
                 _nav_to("Notes")
                 st.rerun()
 
@@ -986,11 +1027,15 @@ def _render_dashboard_page(
 
         r2c1, r2c2, r2c3 = st.columns(3)
         with r2c1:
-            if st.button("PYQ Analyzer  \u203a", use_container_width=True, key="dash_pyq"):
+            if st.button(
+                "PYQ Analyzer  \u203a", use_container_width=True, key="dash_pyq"
+            ):
                 _nav_to("PYQ Analyzer")
                 st.rerun()
         with r2c2:
-            if st.button("Similar Qs  \u203a", use_container_width=True, key="dash_sim"):
+            if st.button(
+                "Similar Qs  \u203a", use_container_width=True, key="dash_sim"
+            ):
                 _nav_to("Similar Questions")
                 st.rerun()
         with r2c3:
@@ -1096,6 +1141,128 @@ def _render_chat_panel(
     _append_message("assistant", answer_text, sources)
 
 
+def _execute_single_delete(vector_store: Any, filename: str) -> None:
+    """Delete one PDF from uploads and ChromaDB while keeping chat history intact."""
+    if st.session_state.deleting_pdf is not None:
+        return
+
+    st.session_state.deleting_pdf = filename
+    try:
+        delete_pdf(vector_store, filename, uploads_dir=UPLOADS_DIR)
+        _cached_indexed_documents.clear()
+        st.session_state.upload_notices = []
+        st.session_state.notes_uploader_key += 1
+        if st.session_state.selected_scope == filename:
+            st.session_state.selected_scope = "All uploaded PDFs"
+        if st.session_state.summary_source == filename:
+            st.session_state.summary_bullets = []
+            st.session_state.summary_source = ""
+        st.session_state.delete_notice = (
+            "success",
+            f"{filename} deleted successfully.",
+        )
+    except (ValueError, VectorStoreError):
+        st.session_state.delete_notice = (
+            "error",
+            "Could not delete the PDF. Please try again.",
+        )
+    finally:
+        st.session_state.deleting_pdf = None
+
+
+def _execute_delete_all(vector_store: Any) -> None:
+    """Delete all uploaded PDFs from uploads and ChromaDB, preserving chat history."""
+    if st.session_state.deleting_pdf is not None:
+        return
+
+    st.session_state.deleting_pdf = "__ALL__"
+    try:
+        delete_all_pdfs(vector_store, uploads_dir=UPLOADS_DIR)
+        _cached_indexed_documents.clear()
+        st.session_state.upload_notices = []
+        st.session_state.notes_uploader_key += 1
+        st.session_state.selected_scope = "All uploaded PDFs"
+        st.session_state.summary_bullets = []
+        st.session_state.summary_source = ""
+        st.session_state.delete_notice = (
+            "success",
+            "All PDFs deleted successfully.",
+        )
+    except (ValueError, VectorStoreError):
+        st.session_state.delete_notice = (
+            "error",
+            "Could not delete all PDFs. Please try again.",
+        )
+    finally:
+        st.session_state.deleting_pdf = None
+
+
+@st.dialog("Delete PDF?")
+def _confirm_delete_pdf_dialog(vector_store: Any, filename: str) -> None:
+    """Ask confirmation before deleting an individual PDF."""
+    st.write(f"Are you sure you want to delete {filename}?")
+    is_busy = st.session_state.deleting_pdf is not None
+    cancel_col, confirm_col = st.columns(2)
+    with cancel_col:
+        if st.button(
+            "Cancel",
+            key="cancel_delete_pdf_btn",
+            disabled=is_busy,
+            use_container_width=True,
+        ):
+            st.rerun()
+    with confirm_col:
+        btn_label = (
+            "Deleting..."
+            if st.session_state.deleting_pdf == filename
+            else "Yes, Delete"
+        )
+        if st.button(
+            btn_label,
+            key="confirm_delete_pdf_btn",
+            type="primary",
+            disabled=is_busy,
+            use_container_width=True,
+        ):
+            with st.spinner("Deleting..."):
+                _execute_single_delete(vector_store, filename)
+            st.rerun()
+
+
+@st.dialog("Delete All PDFs?")
+def _confirm_delete_all_dialog(vector_store: Any) -> None:
+    """Ask confirmation before deleting all uploaded PDFs."""
+    st.write(
+        "Are you sure you want to delete all uploaded PDFs? This action cannot be undone."
+    )
+    is_busy = st.session_state.deleting_pdf is not None
+    cancel_col, confirm_col = st.columns(2)
+    with cancel_col:
+        if st.button(
+            "Cancel",
+            key="cancel_delete_all_btn",
+            disabled=is_busy,
+            use_container_width=True,
+        ):
+            st.rerun()
+    with confirm_col:
+        btn_label = (
+            "Deleting..."
+            if st.session_state.deleting_pdf == "__ALL__"
+            else "Yes, Delete All"
+        )
+        if st.button(
+            btn_label,
+            key="confirm_delete_all_btn",
+            type="primary",
+            disabled=is_busy,
+            use_container_width=True,
+        ):
+            with st.spinner("Deleting..."):
+                _execute_delete_all(vector_store)
+            st.rerun()
+
+
 def _render_notes_page(
     vector_store: Any,
     indexed_docs: list[dict[str, Any]],
@@ -1113,6 +1280,7 @@ def _render_notes_page(
             "Choose PDF notes",
             type=["pdf"],
             accept_multiple_files=True,
+            key=f"notes_pdf_uploader_{st.session_state.notes_uploader_key}",
             label_visibility="collapsed",
         )
         if st.button("Upload & Process", type="primary", use_container_width=True):
@@ -1126,19 +1294,61 @@ def _render_notes_page(
         for level, text in st.session_state.upload_notices:
             getattr(st, level)(text)
 
+        if st.session_state.delete_notice:
+            del_level, del_text = st.session_state.delete_notice
+            getattr(st, del_level)(del_text)
+            st.session_state.delete_notice = None
+
         st.divider()
-        st.markdown("**Uploaded PDFs**")
+        list_head_col, delete_all_col = st.columns(
+            [1.4, 1.1], vertical_alignment="center"
+        )
+        with list_head_col:
+            st.markdown("**Uploaded PDFs**")
+        is_deleting = st.session_state.deleting_pdf is not None
+        with delete_all_col:
+            delete_all_label = (
+                "Deleting..."
+                if st.session_state.deleting_pdf == "__ALL__"
+                else "Delete All PDFs"
+            )
+            if st.button(
+                delete_all_label,
+                key="delete_all_pdfs_btn",
+                disabled=(not indexed_docs) or is_deleting or vector_store is None,
+                use_container_width=True,
+            ):
+                _confirm_delete_all_dialog(vector_store)
+
         if not indexed_docs:
-            st.caption("No notes indexed yet.")
+            st.caption("No PDFs uploaded yet.")
         else:
             for doc in indexed_docs:
-                st.markdown(
-                    _doc_row_html(
-                        doc["source"],
-                        f"{doc['page_count']} page(s) · {doc['chunk_count']} chunks",
-                    ),
-                    unsafe_allow_html=True,
+                doc_name = doc["source"]
+                row_col, del_btn_col = st.columns(
+                    [3.3, 1.1], vertical_alignment="center"
                 )
+                with row_col:
+                    st.markdown(
+                        _doc_row_html(
+                            doc_name,
+                            f"{doc['page_count']} page(s) · {doc['chunk_count']} chunks",
+                        ),
+                        unsafe_allow_html=True,
+                    )
+                with del_btn_col:
+                    btn_label = (
+                        "Deleting..."
+                        if st.session_state.deleting_pdf == doc_name
+                        else "Delete"
+                    )
+                    if st.button(
+                        btn_label,
+                        key=f"delete_pdf_btn_{doc_name}",
+                        disabled=is_deleting or vector_store is None,
+                        use_container_width=True,
+                    ):
+                        _confirm_delete_pdf_dialog(vector_store, doc_name)
 
     with chat_col, st.container(border=True):
         _render_chat_panel(
@@ -1242,9 +1452,7 @@ def _render_quiz_page(
         head_col, action_col = st.columns([2.6, 1.3], vertical_alignment="center")
         with head_col:
             st.subheader("Quiz — Test Your Knowledge")
-            st.caption(
-                "5 multiple-choice questions grounded strictly in your notes."
-            )
+            st.caption("5 multiple-choice questions grounded strictly in your notes.")
         with action_col:
             generate_clicked = st.button(
                 "Generate Quiz",
@@ -1253,12 +1461,16 @@ def _render_quiz_page(
             )
 
         scope_label = selected_source or "All uploaded PDFs"
-        st.markdown(_badge_html(f"Scope: {scope_label}", "indigo"), unsafe_allow_html=True)
+        st.markdown(
+            _badge_html(f"Scope: {scope_label}", "indigo"), unsafe_allow_html=True
+        )
         st.write("")
 
         if generate_clicked:
             if not indexed_docs or vector_store is None:
-                st.warning("Please upload and process PDF notes before generating a quiz.")
+                st.warning(
+                    "Please upload and process PDF notes before generating a quiz."
+                )
             else:
                 with st.spinner("Creating 5 quiz questions from your notes..."):
                     try:
@@ -1291,7 +1503,9 @@ def _render_quiz_page(
                                     if st.button(
                                         label,
                                         key=f"quiz_opt_{idx}_{key}",
-                                        type="primary" if selected_key == key else "secondary",
+                                        type="primary"
+                                        if selected_key == key
+                                        else "secondary",
                                         use_container_width=True,
                                     ):
                                         st.session_state.quiz_answers[idx] = key
@@ -1305,7 +1519,9 @@ def _render_quiz_page(
                                 if key == correct_key:
                                     opt_cls += " correct"
                                     badge = "<span>&#10003;</span>"
-                                elif key == selected_key and selected_key != correct_key:
+                                elif (
+                                    key == selected_key and selected_key != correct_key
+                                ):
                                     opt_cls += " incorrect"
                                     badge = "<span>&#10005;</span>"
                                 text = html.escape(f"{key}. {item['options'][key]}")
@@ -1315,7 +1531,10 @@ def _render_quiz_page(
                                 )
 
                         st.markdown(
-                            _badge_html(f"Source: {item['source']} · Page {item['page']}", "indigo"),
+                            _badge_html(
+                                f"Source: {item['source']} · Page {item['page']}",
+                                "indigo",
+                            ),
                             unsafe_allow_html=True,
                         )
                         st.caption(f"Explanation: {item['explanation']}")

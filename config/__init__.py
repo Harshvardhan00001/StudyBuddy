@@ -15,6 +15,7 @@ from config.settings import (
     RELEVANCE_SCORE_THRESHOLD,
     RETRIEVAL_FETCH_K,
     RETRIEVAL_K,
+    UPLOADS_DIR,
     get_google_api_key,
     is_api_key_configured,
 )
@@ -34,6 +35,7 @@ __all__ = [
     "RELEVANCE_SCORE_THRESHOLD",
     "RETRIEVAL_FETCH_K",
     "RETRIEVAL_K",
+    "UPLOADS_DIR",
     "get_google_api_key",
     "is_api_key_configured",
 ]

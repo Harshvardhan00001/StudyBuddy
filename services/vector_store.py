@@ -7,9 +7,10 @@ from langchain_chroma import Chroma
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 
-from config.settings import CHROMA_COLLECTION_NAME, CHROMA_PERSIST_DIR
+from config.settings import CHROMA_COLLECTION_NAME, CHROMA_PERSIST_DIR, UPLOADS_DIR
 from services.embedding_service import create_embedding_model
 from services.pdf_service import ProcessedPDF
+from utils.file_utils import resolve_upload_path
 
 
 class VectorStoreError(RuntimeError):
@@ -173,3 +174,105 @@ def get_all_documents(vector_store: Chroma) -> list[Document]:
         raise VectorStoreError("Failed to load notes from ChromaDB.") from exc
 
     return _documents_from_get_result(raw)
+
+
+def delete_pdf(
+    vector_store: Chroma,
+    source: str,
+    uploads_dir: str = UPLOADS_DIR,
+) -> dict[str, Any]:
+    """Delete one PDF from both physical uploads storage and ChromaDB."""
+    target_path = resolve_upload_path(source, uploads_dir=uploads_dir)
+    try:
+        raw = vector_store.get(where={"source": source}, include=[])
+        vector_ids: list[str] = list(raw.get("ids") or [])
+    except Exception as exc:
+        raise VectorStoreError("Could not delete the PDF. Please try again.") from exc
+
+    file_exists = target_path.exists()
+    if not vector_ids and not file_exists:
+        raise ValueError("Could not delete the PDF. Please try again.")
+
+    file_backup: bytes | None = None
+    if file_exists:
+        try:
+            file_backup = target_path.read_bytes()
+            target_path.unlink()
+        except OSError as exc:
+            raise VectorStoreError(
+                "Could not delete the PDF. Please try again."
+            ) from exc
+
+    if vector_ids:
+        try:
+            vector_store.delete(ids=vector_ids)
+        except Exception as exc:
+            if file_backup is not None:
+                try:
+                    target_path.write_bytes(file_backup)
+                except OSError:
+                    pass
+            raise VectorStoreError(
+                "Could not delete the PDF. Please try again."
+            ) from exc
+
+    return {
+        "source": source,
+        "deleted_vectors": len(vector_ids),
+        "deleted_file": file_exists,
+    }
+
+
+def delete_all_pdfs(
+    vector_store: Chroma,
+    uploads_dir: str = UPLOADS_DIR,
+) -> dict[str, Any]:
+    """Delete all uploaded PDFs from physical storage and the notes Chroma collection."""
+    try:
+        raw = vector_store.get(include=[])
+        all_ids: list[str] = list(raw.get("ids") or [])
+    except Exception as exc:
+        raise VectorStoreError("Could not delete all PDFs. Please try again.") from exc
+
+    folder = Path(uploads_dir)
+    pdf_paths = (
+        [p for p in folder.iterdir() if p.is_file() and p.suffix.lower() == ".pdf"]
+        if folder.exists()
+        else []
+    )
+
+    if not all_ids and not pdf_paths:
+        return {"deleted_vectors": 0, "deleted_files": 0}
+
+    backups: list[tuple[Path, bytes]] = []
+    try:
+        for path in pdf_paths:
+            backups.append((path, path.read_bytes()))
+        for path in pdf_paths:
+            path.unlink()
+    except OSError as exc:
+        for path, content in backups:
+            if not path.exists():
+                try:
+                    path.write_bytes(content)
+                except OSError:
+                    pass
+        raise VectorStoreError("Could not delete all PDFs. Please try again.") from exc
+
+    if all_ids:
+        try:
+            vector_store.delete(ids=all_ids)
+        except Exception as exc:
+            for path, content in backups:
+                try:
+                    path.write_bytes(content)
+                except OSError:
+                    pass
+            raise VectorStoreError(
+                "Could not delete all PDFs. Please try again."
+            ) from exc
+
+    return {
+        "deleted_vectors": len(all_ids),
+        "deleted_files": len(pdf_paths),
+    }

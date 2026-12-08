@@ -23,6 +23,7 @@ CHUNK_OVERLAP: int = 100
 CHROMA_COLLECTION_NAME: str = "study_buddy_notes"
 PYQ_COLLECTION_NAME: str = "pyq_questions"
 CHROMA_PERSIST_DIR: str = "./chroma_db"
+UPLOADS_DIR: str = "./uploads"
 
 # Retrieval configuration (PRD Section 5 - Feature 5)
 RETRIEVAL_K: int = 5
