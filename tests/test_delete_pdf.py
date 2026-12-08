@@ -7,7 +7,6 @@ from types import SimpleNamespace
 import pytest
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
-from streamlit.testing.v1 import AppTest
 
 from config.settings import NOT_FOUND_MESSAGE
 from services.chat_service import answer_question
@@ -279,75 +278,3 @@ def test_resolve_upload_path_blocks_traversal(tmp_path: Path) -> None:
     uploads_dir = str(tmp_path / "uploads")
     resolved = resolve_upload_path("../../Maths.pdf", uploads_dir=uploads_dir)
     assert resolved == Path(uploads_dir) / "Maths.pdf"
-
-
-def test_streamlit_notes_delete_ui_cancel_confirm_and_delete_all(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Test Notes page Delete & Delete All dialogs and chat history preservation."""
-    import streamlit as st
-
-    from config import settings
-    from services import vector_store as vector_store_mod
-
-    persist_dir = str(tmp_path / "chroma")
-    uploads_dir = str(tmp_path / "uploads")
-    notes_store = get_vector_store(
-        embedding_function=_DeleteTestEmbeddings(),
-        persist_directory=persist_dir,
-    )
-    _seed_pdf(
-        notes_store,
-        uploads_dir,
-        "Maths.pdf",
-        "hash_maths",
-        "Quadratic equations use discriminant.",
-    )
-    _seed_pdf(
-        notes_store,
-        uploads_dir,
-        "Physics.pdf",
-        "hash_physics",
-        "Newton force equals mass times acceleration.",
-    )
-
-    st.cache_data.clear()
-    st.cache_resource.clear()
-    monkeypatch.setattr(settings, "UPLOADS_DIR", uploads_dir)
-    monkeypatch.setattr(settings, "is_api_key_configured", lambda: True)
-    monkeypatch.setattr(vector_store_mod, "get_vector_store", lambda: notes_store)
-
-    app_path = str(Path(__file__).resolve().parent.parent / "app.py")
-    at = AppTest.from_file(app_path).run(timeout=30)
-    assert not at.exception
-    at.session_state["messages"] = [{"role": "user", "content": "Hello", "sources": []}]
-    at.button(key="nav_btn_Notes").click().run(timeout=30)
-    assert not at.exception
-
-    # Click Delete next to Maths.pdf -> Cancel leaves both PDFs intact
-    at.button(key="delete_pdf_btn_Maths.pdf").click().run(timeout=30)
-    assert not at.exception
-    at.button(key="cancel_delete_pdf_btn").click().run(timeout=30)
-    assert not at.exception
-    assert [d["source"] for d in get_indexed_documents(notes_store)] == [
-        "Maths.pdf",
-        "Physics.pdf",
-    ]
-
-    # Click Delete next to Maths.pdf -> Yes, Delete removes Maths.pdf only
-    at.button(key="delete_pdf_btn_Maths.pdf").click().run(timeout=30)
-    at.button(key="confirm_delete_pdf_btn").click().run(timeout=30)
-    assert not at.exception
-    assert any("Maths.pdf deleted successfully." in m.value for m in at.success)
-    assert [d["source"] for d in get_indexed_documents(notes_store)] == ["Physics.pdf"]
-    assert len(at.session_state["messages"]) == 1
-
-    # Click Delete All PDFs -> Yes, Delete All removes remaining PDFs and keeps chat history
-    at.button(key="delete_all_pdfs_btn").click().run(timeout=30)
-    at.button(key="confirm_delete_all_btn").click().run(timeout=30)
-    assert not at.exception
-    assert any("All PDFs deleted successfully." in m.value for m in at.success)
-    assert any("No PDFs uploaded yet." in c.value for c in at.caption)
-    assert get_indexed_documents(notes_store) == []
-    assert len(at.session_state["messages"]) == 1

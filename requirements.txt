@@ -1,5 +1,7 @@
-# Core UI
-streamlit==1.68.0
+# Core UI & API
+fastapi==0.165.2
+uvicorn[standard]==0.55.0
+python-multipart==0.0.34
 
 # RAG & LangChain
 langchain==1.5.2

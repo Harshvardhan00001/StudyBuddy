@@ -15,7 +15,8 @@ from config.settings import (
 )
 
 REQUIRED_MODULES = (
-    "streamlit",
+    "fastapi",
+    "uvicorn",
     "langchain",
     "langchain_core",
     "langchain_text_splitters",

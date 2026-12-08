@@ -1,11 +1,13 @@
 # StudyBuddy Workspace Rules
 
-## Streamlit Performance & Caching
-- Cache persistent clients (`get_vector_store()`, `get_pyq_vector_store()`) with `@st.cache_resource` so UI edits and navigation clicks do not re-initialize embedding models or reopen ChromaDB connections on every rerun.
-- Cache read-only collection listings (`get_indexed_documents`, `get_indexed_pyq_files`, `get_stored_pyq_questions`) with `@st.cache_data` and explicitly call `.clear()` only after a successful PDF or PYQ upload.
-- Lazy-load page-specific queries (such as `get_stored_pyq_questions`) only inside the pages that display them instead of fetching them unconditionally in `main()`.
+## Backend Performance & Caching (FastAPI)
+- Cache persistent clients (`get_vector_store()`, `get_pyq_vector_store()`) in `api_server.py` (e.g., via `@lru_cache(maxsize=1)`) so requests do not re-initialize embedding models or reopen ChromaDB connections on every HTTP call.
+- Load heavy or page-specific queries only on the routes/views that need them rather than unconditionally fetching everything when not required.
 
-## StudyBuddy UI Guardrails
+## StudyBuddy UI Guardrails (Next.js)
 - Never add mock data, synthetic metrics (e.g., computed progress percentages or fake trend indicators), or UI controls for features that do not exist in `services/`.
 - Do not add charts or graphs to the UI unless explicitly requested.
-- Keep brand assets (`assets/logo.jpg` and `assets/favicon.png`) wired cleanly in `app.py` with `.exists()` guards and `width="stretch"` (avoid deprecated `use_container_width`).
+- Keep brand assets (`frontend/public/logo.jpg` and `frontend/public/favicon.png`) wired cleanly in the Next.js frontend.
+
+## Dead Code & Unused Asset Hygiene
+- After any migration, refactor, or feature removal, identify and remove unused files, dead functions/imports, obsolete tests/configs, and unreferenced starter/template assets (only after verifying zero references and obtaining user approval for important files, dependencies, or persistent data).
